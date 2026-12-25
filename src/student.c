@@ -101,10 +101,17 @@ void queue_destroy(Queue *q){
 
 }
 int engine_init(Engine *e,Clock clock,void *arg){
-/* STUDENT_BEGIN engine_init */
-    /* TODO: implement engine_init. See lab.h and README.md. */
-    (void)e; (void)clock; (void)arg; return -1;
-/* STUDENT_END engine_init */
+    if (!e) return -1;
+    memset(e, 0, sizeof *e);               
+    e->clock = clock ? clock : monotonic_ns;
+    e->clock_arg = arg;
+    for (int i = 0; i < MAX_SERVERS; i++) {
+        if (pthread_mutex_init(&e->lock[i], NULL) != 0) {
+            while (i-- > 0) pthread_mutex_destroy(&e->lock[i]);
+            return -1;
+        }
+    }
+    return 0;
 }
 /* Caller holds the corresponding server lock. */
 static int rule_update(Rule *r,unsigned k,int64_t t){
@@ -120,10 +127,8 @@ void engine_process(Engine *e,const Record *r){
 /* STUDENT_END engine_process */
 }
 void engine_destroy(Engine *e){
-/* STUDENT_BEGIN engine_destroy */
-    /* TODO: implement engine_destroy. See lab.h and README.md. */
-    (void)e;
-/* STUDENT_END engine_destroy */
+    for (int i = 0; i < MAX_SERVERS; i++)
+        pthread_mutex_destroy(&e->lock[i]);
 }
 /* Fixed-size events are small enough for an atomic blocking pipe write.
  * The reader must still tolerate arbitrary short reads and EINTR. */
