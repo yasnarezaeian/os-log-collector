@@ -12,36 +12,93 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Implement all marked TODO regions. Provided functions and signatures are fixed. */
 int queue_init(Queue *q,size_t capacity){
-/* STUDENT_BEGIN queue_init */
-    /* TODO: implement queue_init. See lab.h and README.md. */
-    (void)q; (void)capacity; return -1;
-/* STUDENT_END queue_init */
+    if (!q || capacity == 0) return -1;
+    memset(q, 0, sizeof *q);        
+    q->capacity = capacity;
+
+    q->items[0] = calloc(capacity, sizeof *q->items[0]);
+    q->items[1] = calloc(capacity, sizeof *q->items[1]);
+    if (!q->items[0] || !q->items[1]) goto fail_items;
+
+    if (pthread_mutex_init(&q->lock, NULL) != 0) goto fail_items;
+    if (pthread_cond_init(&q->not_empty, NULL) != 0) goto fail_lock;
+    if (pthread_cond_init(&q->not_full, NULL) != 0) goto fail_empty;
+    return 0;
+
+fail_empty:
+    pthread_cond_destroy(&q->not_empty);
+fail_lock:
+    pthread_mutex_destroy(&q->lock);
+fail_items:
+    free(q->items[0]);
+    free(q->items[1]);
+    return -1;
 }
 int queue_push(Queue *q,const Record *r){
-/* STUDENT_BEGIN queue_push */
-    /* TODO: implement queue_push. See lab.h and README.md. */
-    (void)q; (void)r; return 0;
-/* STUDENT_END queue_push */
+
+    pthread_mutex_lock(&q->lock);
+    while (q->count == q->capacity && !q->closed)
+        pthread_cond_wait(&q->not_full, &q->lock);
+    if (q->closed) {
+        pthread_mutex_unlock(&q->lock);
+        return 0;
+    }
+    int lane = strcmp(r->severity, "ERROR") == 0 || strcmp(r->severity, "WARN") == 0;
+    size_t tail = (q->head[lane] + q->lane_count[lane]) % q->capacity;
+    q->items[lane][tail] = *r;      
+    q->lane_count[lane]++;
+    q->count++;
+    q->accepted++;
+    if (q->count > q->peak) q->peak = q->count;
+    pthread_cond_signal(&q->not_empty);
+    pthread_mutex_unlock(&q->lock);
+    return 1;
 }
 int queue_pop(Queue *q,Record *r){
-/* STUDENT_BEGIN queue_pop */
-    /* TODO: implement queue_pop. See lab.h and README.md. */
-    (void)q; (void)r; return 0;
-/* STUDENT_END queue_pop */
+    pthread_mutex_lock(&q->lock);
+    while (q->count == 0 && !q->closed)
+        pthread_cond_wait(&q->not_empty, &q->lock);
+    if (q->count == 0) {           
+        pthread_mutex_unlock(&q->lock);
+        return 0;
+    }
+    int lane;
+    if (q->lane_count[0] && q->lane_count[1]) {
+        if (q->high_streak < HIGH_BURST) {
+            lane = 1;
+            q->high_streak++;
+        } else {
+            lane = 0;
+            q->high_streak = 0;
+        }
+    } else {
+        lane = q->lane_count[1] ? 1 : 0;
+        q->high_streak = 0;
+    }
+    *r = q->items[lane][q->head[lane]];
+    q->head[lane] = (q->head[lane] + 1) % q->capacity;
+    q->lane_count[lane]--;
+    q->count--;
+    pthread_cond_signal(&q->not_full);
+    pthread_mutex_unlock(&q->lock);
+    return 1;
 }
 void queue_close(Queue *q){
-/* STUDENT_BEGIN queue_close */
-    /* TODO: implement queue_close. See lab.h and README.md. */
-    (void)q;
-/* STUDENT_END queue_close */
+    pthread_mutex_lock(&q->lock);
+    q->closed = 1;
+    pthread_cond_broadcast(&q->not_empty);
+    pthread_cond_broadcast(&q->not_full);
+    pthread_mutex_unlock(&q->lock);
 }
 void queue_destroy(Queue *q){
-/* STUDENT_BEGIN queue_destroy */
-    /* TODO: implement queue_destroy. See lab.h and README.md. */
-    (void)q;
-/* STUDENT_END queue_destroy */
+
+    pthread_cond_destroy(&q->not_full);
+    pthread_cond_destroy(&q->not_empty);
+    pthread_mutex_destroy(&q->lock);
+    free(q->items[0]);
+    free(q->items[1]);
+
 }
 int engine_init(Engine *e,Clock clock,void *arg){
 /* STUDENT_BEGIN engine_init */
