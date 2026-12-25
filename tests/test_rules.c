@@ -9,7 +9,6 @@ static void send_at(Engine *e, int64_t *now, int sec, const Record *r) {
     *now = sec * NS;
     engine_process(e, r);
 }
-
 int main(void) {
     Engine e;
     int64_t now = 0;

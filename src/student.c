@@ -167,28 +167,76 @@ void engine_destroy(Engine *e){
  * The reader must still tolerate arbitrary short reads and EINTR. */
 _Static_assert(sizeof(Alert) <= PIPE_BUF, "Alert must fit in PIPE_BUF");
 static int audit_read_loop(int fd) {
-/* STUDENT_BEGIN audit_read_loop */
-    /* TODO: implement audit_read_loop. See lab.h and README.md. */
-    (void)fd; return 1;
-/* STUDENT_END audit_read_loop */
+    Alert a;
+    size_t got = 0;
+    for (;;) {
+        ssize_t n = read(fd, (char *)&a + got, sizeof a - got);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return 1;
+        }
+        if (n == 0)                   
+            return got != 0 || fflush(stdout) != 0;
+        got += (size_t)n;
+        if (got < sizeof a) continue;  
+        if (a.server < 1 || a.server > MAX_SERVERS || a.rule < 0 || a.rule > 1)
+            return 1;
+        if (printf("ALERT server=%d rule=%s time_ns=%lld\n", a.server,
+                   a.rule == 0 ? "ERROR" : "LOGIN", (long long)a.time_ns) < 0)
+            return 1;
+        got = 0;
+    }
 }
 int audit_start(Audit *a) {
-/* STUDENT_BEGIN audit_start */
-    /* TODO: implement audit_start. See lab.h and README.md. */
-    (void)a; (void)audit_read_loop; return -1;
-/* STUDENT_END audit_start */
+    int fd[2];
+    a->fd = -1;
+    a->pid = -1;
+    atomic_store(&a->failed, 0);
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR || pipe(fd) != 0) return -1;
+    if (fcntl(fd[0], F_SETFD, FD_CLOEXEC) == -1 ||
+        fcntl(fd[1], F_SETFD, FD_CLOEXEC) == -1) goto fail;
+    fflush(NULL);                 
+    pid_t pid = fork();
+    if (pid < 0) goto fail;
+    if (pid == 0) {
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGINT);
+        sigaddset(&set, SIGTERM);
+        sigprocmask(SIG_BLOCK, &set, NULL);
+        close(fd[1]);            
+        _exit(audit_read_loop(fd[0]));
+    }
+    close(fd[0]);
+    a->fd = fd[1];
+    a->pid = pid;
+    return 0;
+fail:
+    close(fd[0]);
+    close(fd[1]);
+    return -1;
 }
 int audit_send(Audit *a, const Alert *event) {
-/* STUDENT_BEGIN audit_send */
-    /* TODO: implement audit_send. See lab.h and README.md. */
-    (void)a; (void)event; return -1;
-/* STUDENT_END audit_send */
+    ssize_t n;
+    do {
+        n = write(a->fd, event, sizeof *event);
+    } while (n < 0 && errno == EINTR);
+    if (n != (ssize_t)sizeof *event) {
+        atomic_store(&a->failed, 1);
+        return -1;
+    }
+    return 0;
 }
 int audit_finish(Audit *a) {
-/* STUDENT_BEGIN audit_finish */
-    /* TODO: implement audit_finish. See lab.h and README.md. */
-    (void)a; return -1;
-/* STUDENT_END audit_finish */
+    if (a->fd >= 0) close(a->fd);  
+    a->fd = -1;
+    int status;
+    pid_t got;
+    do {
+        got = waitpid(a->pid, &status, 0);
+    } while (got < 0 && errno == EINTR);
+    if (got != a->pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return -1;
+    return atomic_load(&a->failed) ? -1 : 0;
 }
 void *worker(void *p){
     WorkerArgs *w = p;
