@@ -113,18 +113,51 @@ int engine_init(Engine *e,Clock clock,void *arg){
     }
     return 0;
 }
-/* Caller holds the corresponding server lock. */
 static int rule_update(Rule *r,unsigned k,int64_t t){
-/* STUDENT_BEGIN rule_update */
-    /* TODO: implement rule_update. See lab.h and README.md. */
-    (void)r; (void)k; (void)t; return 0;
-/* STUDENT_END rule_update */
+    if (r->count < k) {
+        r->recent[r->count++] = t;
+    } else {                            
+        memmove(r->recent, r->recent + 1, (k - 1) * sizeof r->recent[0]);
+        r->recent[k - 1] = t;
+    }
+    if (r->count < k || t - r->recent[0] >= 10 * NS) return 0;
+    if (r->has_alert && t - r->last_alert < 60 * NS) {
+        r->suppressed++;
+        return 0;
+    }
+    r->has_alert = 1;
+    r->last_alert = t;
+    r->alerts++;
+    return 1;
 }
 void engine_process(Engine *e,const Record *r){
-/* STUDENT_BEGIN engine_process */
-    /* TODO: implement engine_process. See lab.h and README.md. */
-    (void)e; (void)r; (void)rule_update;
-/* STUDENT_END engine_process */
+    int i = r->server - 1;
+    if (i < 0 || i >= MAX_SERVERS) return;
+    Stats *s = &e->server[i];
+    int fire[2] = {0, 0};
+
+    pthread_mutex_lock(&e->lock[i]);
+    int64_t t = e->clock(e->clock_arg); 
+    s->total++;
+    if (strcmp(r->severity, "ERROR") == 0) {
+        s->errors++;
+        fire[0] = rule_update(&s->rules[0], 5, t);
+    } else if (strcmp(r->severity, "WARN") == 0) {
+        s->warns++;
+        if (strcmp(r->service, "auth") == 0 && strcmp(r->message, "Login failed") == 0)
+            fire[1] = rule_update(&s->rules[1], 3, t);
+    }
+    pthread_mutex_unlock(&e->lock[i]);
+
+    for (int k = 0; k < 2; k++) {      
+        if (!fire[k]) continue;
+        Alert a = { r->server, k, t };
+        if (e->audit)
+            audit_send(e->audit, &a);
+        else
+            printf("ALERT server=%d rule=%s time_ns=%lld\n",
+                   a.server, k == 0 ? "ERROR" : "LOGIN", (long long)t);
+    }
 }
 void engine_destroy(Engine *e){
     for (int i = 0; i < MAX_SERVERS; i++)
@@ -158,10 +191,13 @@ int audit_finish(Audit *a) {
 /* STUDENT_END audit_finish */
 }
 void *worker(void *p){
-/* STUDENT_BEGIN worker */
-    /* TODO: implement worker. See lab.h and README.md. */
-    (void)p; return NULL;
-/* STUDENT_END worker */
+    WorkerArgs *w = p;
+    Record r;
+    while (queue_pop(w->queue, &r)) {
+        if (w->delay_us) sleep_us(w->delay_us);
+        engine_process(w->engine, &r);
+    }
+    return NULL;
 }
 int children_spawn(Children *c,int n,int port,int records,unsigned delay,unsigned seed){
 /* STUDENT_BEGIN children_spawn */
