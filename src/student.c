@@ -248,35 +248,150 @@ void *worker(void *p){
     return NULL;
 }
 int children_spawn(Children *c,int n,int port,int records,unsigned delay,unsigned seed){
-/* STUDENT_BEGIN children_spawn */
-    /* TODO: implement children_spawn. See lab.h and README.md. */
-    (void)c; (void)n; (void)port; (void)records; (void)delay; (void)seed; return -1;
-/* STUDENT_END children_spawn */
+    memset(c, 0, sizeof *c);
+    if (n < 1 || n > MAX_SERVERS) return -1;
+    c->n = n;
+    for (int i = 0; i < n; i++) {
+        char p[16], id[16], rec[16], d[16], s[16];
+        snprintf(p, sizeof p, "%d", port);
+        snprintf(id, sizeof id, "%d", i + 1);
+        snprintf(rec, sizeof rec, "%d", records);
+        snprintf(d, sizeof d, "%u", delay);
+        snprintf(s, sizeof s, "%u", seed);
+        pid_t pid = fork();
+        if (pid < 0) {
+            c->failed = 1;
+            return -1;
+        }
+        if (pid == 0) {
+            sigset_t set;
+            sigemptyset(&set);
+            sigaddset(&set, SIGINT);
+            sigaddset(&set, SIGTERM);
+            sigprocmask(SIG_UNBLOCK, &set, NULL);
+            execl("./bin/loggen", "loggen", p, id, rec, d, s, (char *)NULL);
+            _exit(127);            
+        }
+        c->pid[i] = pid;
+    }
+    return 0;
 }
 void children_poll(Children *c){
-/* STUDENT_BEGIN children_poll */
-    /* TODO: implement children_poll. See lab.h and README.md. */
-    (void)c;
-/* STUDENT_END children_poll */
+    for (int i = 0; i < c->n; i++) {
+        if (c->pid[i] <= 0) continue;
+        int status;
+        pid_t got = waitpid(c->pid[i], &status, WNOHANG);
+        if (got == 0 || (got < 0 && errno == EINTR)) continue;
+        if (got < 0 ||
+            (WIFEXITED(status) && WEXITSTATUS(status) != 0) ||
+            (WIFSIGNALED(status) && WTERMSIG(status) != SIGTERM))
+            c->failed = 1;
+        c->pid[i] = 0;             
+    }
+
 }
 void children_stop(Children *c){
-/* STUDENT_BEGIN children_stop */
-    /* TODO: implement children_stop. See lab.h and README.md. */
-    (void)c;
-/* STUDENT_END children_stop */
+    for (int i = 0; i < c->n; i++)
+        if (c->pid[i] > 0) kill(c->pid[i], SIGTERM);
 }
 void children_join(Children *c){
-/* STUDENT_BEGIN children_join */
-    /* TODO: implement children_join. See lab.h and README.md. */
-    (void)c;
-/* STUDENT_END children_join */
+    for (int i = 0; i < c->n; i++) {
+        if (c->pid[i] <= 0) continue;
+        int status;
+        pid_t got;
+        do {
+            got = waitpid(c->pid[i], &status, 0);
+        } while (got < 0 && errno == EINTR);
+        if (got < 0 ||
+            (WIFEXITED(status) && WEXITSTATUS(status) != 0) ||
+            (WIFSIGNALED(status) && WTERMSIG(status) != SIGTERM))
+            c->failed = 1;
+        c->pid[i] = 0;
+    }
 }
 /* Provided callback adapter; queue_push copies the temporary input record. */
 static int on_record(void *p,const Record *r){return queue_push(p,r);}
 int run_project(int n,int workers,size_t capacity,int records,unsigned delay,unsigned seed,unsigned work_us){
-/* STUDENT_BEGIN run_project */
-    /* TODO: implement run_project. See lab.h and README.md. */
-    (void)n; (void)workers; (void)capacity; (void)records; (void)delay; (void)seed; (void)work_us; (void)on_record;
-    fprintf(stderr,"TODO: implement run_project\n"); return 1;
-/* STUDENT_END run_project */
+    Queue q;
+    Engine e;
+    Audit audit;
+    Children c = {0};
+    Input *in = NULL;
+    int port = 0, nw = 0, started = 0, error = 0, interrupted = 0;
+    int64_t start = monotonic_ns(NULL);
+
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGINT);
+    sigaddset(&set, SIGTERM);
+    if (workers < 1 || pthread_sigmask(SIG_BLOCK, &set, NULL) != 0) return 1;
+
+    if (queue_init(&q, capacity) != 0) return 1;
+    if (engine_init(&e, NULL, NULL) != 0) {
+        queue_destroy(&q);
+        return 1;
+    }
+    pthread_t *tid = calloc((size_t)workers, sizeof *tid);
+    if (!tid || audit_start(&audit) != 0) {
+        free(tid);
+        engine_destroy(&e);
+        queue_destroy(&q);
+        return 1;
+    }
+    e.audit = &audit;
+    WorkerArgs args = { &q, &e, work_us };
+
+    in = input_open(n, &port);
+    if (!in || children_spawn(&c, n, port, records, delay, seed) != 0) error = 1;
+    while (!error && nw < workers) {
+        if (pthread_create(&tid[nw], NULL, worker, &args) != 0) error = 1;
+        else nw++;
+    }
+    if (!error) {
+        if (input_start(in, on_record, &q) != 0) error = 1;
+        else {
+            started = 1;
+            fprintf(stderr, "READY\n");
+        }
+    }
+
+    while (!error) {
+        children_poll(&c);
+        int done = input_done(in);
+        int bad = c.failed || input_failed(in) || atomic_load(&audit.failed);
+        struct timespec wait = { 0, 1000000 };     
+        if (sigtimedwait(&set, NULL, &wait) > 0) {
+            interrupted = 1;
+            break;
+        }
+        if (bad) error = 1;
+        else if (done) break;
+    }
+
+    if (error || interrupted) {
+        if (in) stop_input(in);
+        children_stop(&c);
+    }
+    if (started) {
+        while (!input_done(in)) sleep_us(1000);
+        join_input(in);
+    }
+    queue_close(&q);
+    for (int i = 0; i < nw; i++) pthread_join(tid[i], NULL);
+    children_join(&c);
+    if (!interrupted && (c.failed || (in && input_failed(in)))) error = 1;
+    if (audit_finish(&audit) != 0) error = 1;
+
+    struct rusage u = {0};
+    getrusage(RUSAGE_SELF, &u);
+    double cpu = u.ru_utime.tv_sec + u.ru_stime.tv_sec
+               + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6;
+    double seconds = (double)(monotonic_ns(NULL) - start) / NS;
+    print_summary(&q, &e, interrupted, error, seconds, cpu, u.ru_maxrss);
+
+    if (in) input_free(in);
+    engine_destroy(&e);
+    queue_destroy(&q);
+    free(tid);
+    return error;
 }
