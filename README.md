@@ -70,3 +70,10 @@ python3 benchmark_extended.py --profile rich --records 50000 --trials 5 --output
 ```
 
 This runs 12 configurations × 5 measured trials, plus 12 warmups, validating exact per-server counters and queue occupancy. See [BENCHMARK.md](BENCHMARK.md) for a shorter run, reproducible corpus generation, and interpretation of metrics. The included compressed corpus is for offline inspection; the live benchmark generates the same workload on demand. Do not modify the supplied generator or benchmarking tools when comparing implementations. The extended experiment is recommended; the original handout's requirements remain unchanged unless the instructor announces otherwise.
+
+## Added tests
+Run `make` first, then:
+
+    cc -Isrc -std=c11 -g tests/test_rules.c src/student.c src/provided.c -pthread -o bin/test_rules && ./bin/test_rules
+    cc -Isrc -std=c11 -g tests/test_queue.c src/student.c src/provided.c -pthread -o bin/test_queue && ./bin/test_queue
+    cc -Isrc -std=c11 -g tests/test_audit.c src/student.c src/provided.c -pthread -o bin/test_audit && ./bin/test_audit
