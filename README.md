@@ -77,3 +77,9 @@ Run `make` first, then:
     cc -Isrc -std=c11 -g tests/test_rules.c src/student.c src/provided.c -pthread -o bin/test_rules && ./bin/test_rules
     cc -Isrc -std=c11 -g tests/test_queue.c src/student.c src/provided.c -pthread -o bin/test_queue && ./bin/test_queue
     cc -Isrc -std=c11 -g tests/test_audit.c src/student.c src/provided.c -pthread -o bin/test_audit && ./bin/test_audit
+
+Expected results (each program exits with status 0):
+
+- `test_rules`: 10 s and 60 s boundaries, suppression and the login rule with a fake clock. Prints `Rule tests passed.`
+- `test_queue`: capacity 1, FIFO order over 1000 records, drain and reject after close. Prints `Queue tests passed.`
+- `test_audit`: 4 threads send 400 alerts; exactly 400 intact ALERT lines are printed. Prints `Audit tests passed.`

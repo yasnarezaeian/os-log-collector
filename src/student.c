@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 int queue_init(Queue *q,size_t capacity){
+/* STUDENT_BEGIN queue_init */
     if (!q || capacity == 0) return -1;
     memset(q, 0, sizeof *q);        
     q->capacity = capacity;
@@ -34,8 +35,10 @@ fail_items:
     free(q->items[0]);
     free(q->items[1]);
     return -1;
+/* STUDENT_END queue_init */
 }
 int queue_push(Queue *q,const Record *r){
+/* STUDENT_BEGIN queue_push */
 
     pthread_mutex_lock(&q->lock);
     while (q->count == q->capacity && !q->closed)
@@ -54,8 +57,10 @@ int queue_push(Queue *q,const Record *r){
     pthread_cond_signal(&q->not_empty);
     pthread_mutex_unlock(&q->lock);
     return 1;
+/* STUDENT_END queue_push */
 }
 int queue_pop(Queue *q,Record *r){
+/* STUDENT_BEGIN queue_pop */
     pthread_mutex_lock(&q->lock);
     while (q->count == 0 && !q->closed)
         pthread_cond_wait(&q->not_empty, &q->lock);
@@ -83,15 +88,19 @@ int queue_pop(Queue *q,Record *r){
     pthread_cond_signal(&q->not_full);
     pthread_mutex_unlock(&q->lock);
     return 1;
+/* STUDENT_END queue_pop */
 }
 void queue_close(Queue *q){
+/* STUDENT_BEGIN queue_close */
     pthread_mutex_lock(&q->lock);
     q->closed = 1;
     pthread_cond_broadcast(&q->not_empty);
     pthread_cond_broadcast(&q->not_full);
     pthread_mutex_unlock(&q->lock);
+/* STUDENT_END queue_close */
 }
 void queue_destroy(Queue *q){
+/* STUDENT_BEGIN queue_destroy */
 
     pthread_cond_destroy(&q->not_full);
     pthread_cond_destroy(&q->not_empty);
@@ -99,8 +108,10 @@ void queue_destroy(Queue *q){
     free(q->items[0]);
     free(q->items[1]);
 
+/* STUDENT_END queue_destroy */
 }
 int engine_init(Engine *e,Clock clock,void *arg){
+/* STUDENT_BEGIN engine_init */
     if (!e) return -1;
     memset(e, 0, sizeof *e);               
     e->clock = clock ? clock : monotonic_ns;
@@ -112,8 +123,10 @@ int engine_init(Engine *e,Clock clock,void *arg){
         }
     }
     return 0;
+/* STUDENT_END engine_init */
 }
 static int rule_update(Rule *r,unsigned k,int64_t t){
+/* STUDENT_BEGIN rule_update */
     if (r->count < k) {
         r->recent[r->count++] = t;
     } else {                            
@@ -129,8 +142,10 @@ static int rule_update(Rule *r,unsigned k,int64_t t){
     r->last_alert = t;
     r->alerts++;
     return 1;
+/* STUDENT_END rule_update */
 }
 void engine_process(Engine *e,const Record *r){
+/* STUDENT_BEGIN engine_process */
     int i = r->server - 1;
     if (i < 0 || i >= MAX_SERVERS) return;
     Stats *s = &e->server[i];
@@ -158,15 +173,19 @@ void engine_process(Engine *e,const Record *r){
             printf("ALERT server=%d rule=%s time_ns=%lld\n",
                    a.server, k == 0 ? "ERROR" : "LOGIN", (long long)t);
     }
+/* STUDENT_END engine_process */
 }
 void engine_destroy(Engine *e){
+/* STUDENT_BEGIN engine_destroy */
     for (int i = 0; i < MAX_SERVERS; i++)
         pthread_mutex_destroy(&e->lock[i]);
+/* STUDENT_END engine_destroy */
 }
 /* Fixed-size events are small enough for an atomic blocking pipe write.
  * The reader must still tolerate arbitrary short reads and EINTR. */
 _Static_assert(sizeof(Alert) <= PIPE_BUF, "Alert must fit in PIPE_BUF");
 static int audit_read_loop(int fd) {
+/* STUDENT_BEGIN audit_read_loop */
     Alert a;
     size_t got = 0;
     for (;;) {
@@ -182,12 +201,14 @@ static int audit_read_loop(int fd) {
         if (a.server < 1 || a.server > MAX_SERVERS || a.rule < 0 || a.rule > 1)
             return 1;
         if (printf("ALERT server=%d rule=%s time_ns=%lld\n", a.server,
-                   a.rule == 0 ? "ERROR" : "LOGIN", (long long)a.time_ns) < 0)
+                   a.rule == 0 ? "ERROR" : "LOGIN", (long long)a.time_ns) < 0 || fflush(stdout) != 0)
             return 1;
         got = 0;
     }
+/* STUDENT_END audit_read_loop */
 }
 int audit_start(Audit *a) {
+/* STUDENT_BEGIN audit_start */
     int fd[2];
     a->fd = -1;
     a->pid = -1;
@@ -215,8 +236,10 @@ fail:
     close(fd[0]);
     close(fd[1]);
     return -1;
+/* STUDENT_END audit_start */
 }
 int audit_send(Audit *a, const Alert *event) {
+/* STUDENT_BEGIN audit_send */
     ssize_t n;
     do {
         n = write(a->fd, event, sizeof *event);
@@ -226,8 +249,10 @@ int audit_send(Audit *a, const Alert *event) {
         return -1;
     }
     return 0;
+/* STUDENT_END audit_send */
 }
 int audit_finish(Audit *a) {
+/* STUDENT_BEGIN audit_finish */
     if (a->fd >= 0) close(a->fd);  
     a->fd = -1;
     int status;
@@ -237,8 +262,10 @@ int audit_finish(Audit *a) {
     } while (got < 0 && errno == EINTR);
     if (got != a->pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return -1;
     return atomic_load(&a->failed) ? -1 : 0;
+/* STUDENT_END audit_finish */
 }
 void *worker(void *p){
+/* STUDENT_BEGIN worker */
     WorkerArgs *w = p;
     Record r;
     while (queue_pop(w->queue, &r)) {
@@ -246,8 +273,10 @@ void *worker(void *p){
         engine_process(w->engine, &r);
     }
     return NULL;
+/* STUDENT_END worker */
 }
 int children_spawn(Children *c,int n,int port,int records,unsigned delay,unsigned seed){
+/* STUDENT_BEGIN children_spawn */
     memset(c, 0, sizeof *c);
     if (n < 1 || n > MAX_SERVERS) return -1;
     c->n = n;
@@ -275,8 +304,10 @@ int children_spawn(Children *c,int n,int port,int records,unsigned delay,unsigne
         c->pid[i] = pid;
     }
     return 0;
+/* STUDENT_END children_spawn */
 }
 void children_poll(Children *c){
+/* STUDENT_BEGIN children_poll */
     for (int i = 0; i < c->n; i++) {
         if (c->pid[i] <= 0) continue;
         int status;
@@ -289,12 +320,16 @@ void children_poll(Children *c){
         c->pid[i] = 0;             
     }
 
+/* STUDENT_END children_poll */
 }
 void children_stop(Children *c){
+/* STUDENT_BEGIN children_stop */
     for (int i = 0; i < c->n; i++)
         if (c->pid[i] > 0) kill(c->pid[i], SIGTERM);
+/* STUDENT_END children_stop */
 }
 void children_join(Children *c){
+/* STUDENT_BEGIN children_join */
     for (int i = 0; i < c->n; i++) {
         if (c->pid[i] <= 0) continue;
         int status;
@@ -308,10 +343,12 @@ void children_join(Children *c){
             c->failed = 1;
         c->pid[i] = 0;
     }
+/* STUDENT_END children_join */
 }
 /* Provided callback adapter; queue_push copies the temporary input record. */
 static int on_record(void *p,const Record *r){return queue_push(p,r);}
 int run_project(int n,int workers,size_t capacity,int records,unsigned delay,unsigned seed,unsigned work_us){
+/* STUDENT_BEGIN run_project */
     Queue q;
     Engine e;
     Audit audit;
@@ -394,4 +431,5 @@ int run_project(int n,int workers,size_t capacity,int records,unsigned delay,uns
     queue_destroy(&q);
     free(tid);
     return error;
+/* STUDENT_END run_project */
 }
